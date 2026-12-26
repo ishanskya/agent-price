@@ -1,0 +1,13 @@
+@import "tailwindcss";
+
+body {
+  background: #f6f6f1;
+  color: #192f29;
+  font-family: "Helvetica Neue", Arial, sans-serif;
+}
+button:enabled { cursor: pointer; }
+button:disabled { opacity: .55; }
+button:focus-visible { outline: 3px solid #e49055; outline-offset: 3px; }
+.ticket {
+  background: radial-gradient(circle at top right, #275747, transparent 70%), #12372c;
+}

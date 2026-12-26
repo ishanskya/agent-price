@@ -1,0 +1,16 @@
+[project]
+name = "pricing-api"
+version = "0.1.0"
+requires-python = ">=3.11"
+dependencies = ["pricing-core", "llm", "fastapi>=0.115", "pydantic-settings>=2", "uvicorn>=0.32"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.uv.sources]
+llm = { workspace = true }
+pricing-core = { workspace = true }
+
+[tool.hatch.build.targets.wheel]
+packages = ["pricing_api"]

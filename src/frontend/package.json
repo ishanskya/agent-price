@@ -1,0 +1,8 @@
+{
+  "name": "capstone-pricing",
+  "private": true,
+  "type": "module",
+  "scripts": {"dev":"vite","build":"tsc --noEmit && vite build"},
+  "dependencies": {"react":"^19","react-dom":"^19","lucide-react":"^0.511.0"},
+  "devDependencies": {"vite":"^7","typescript":"^5.8","@types/react":"^19","@types/react-dom":"^19","@tailwindcss/vite":"^4","tailwindcss":"^4"}
+}
