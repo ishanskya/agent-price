@@ -114,4 +114,6 @@ Run from the repository root. The [Makefile](Makefile) uses the Python and npm l
 
 ## Project background
 
-This portfolio project adapts the Week 8 deal-finding exercise from Ed Donner’s LLM Engineering course into a modular FastAPI and React application. The [data loader](src/backend/retrieval/retrieval/source.py) pins the training datasets and embedding model used for local retrieval.
+The Week 8 capstone in [Ed Donner’s](https://www.udemy.com/user/ed-donner-3/) LLM Engineering course on Udemy inspired me to build my own version of the deal finder. I completed the course and wanted to make it easier to see how the agents work together. I built a modular FastAPI backend and a React interface with a live timeline of agent activity, configurable RSS feeds and separate admin accounts.
+
+The [data loader](src/backend/retrieval/retrieval/source.py) pins the training datasets and embedding model used for local retrieval.
