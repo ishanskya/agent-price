@@ -1,7 +1,7 @@
 from functools import cache
 from typing import Literal
 
-from pydantic import SecretStr
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from llm import DEFAULT_PROMPT
@@ -11,6 +11,11 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=".env", env_prefix="PRICER_", extra="ignore", frozen=True
     )
+    admin_username: SecretStr = SecretStr("")
+    admin_password_hash: SecretStr = SecretStr("")
+    retrieval_limit: int = Field(default=10000, validation_alias="RETRIEVAL_LIMIT", gt=0)
+    retrieval_batch: int = Field(default=256, validation_alias="RETRIEVAL_BATCH", gt=0, le=4096)
+    encode_batch: int = Field(default=32, validation_alias="RETRIEVAL_ENCODE_BATCH", gt=0, le=1024)
     mode: Literal["demo", "modal"] = "demo"
     modal_app: str = "pricer-service"
     cleanup_model: str = ""

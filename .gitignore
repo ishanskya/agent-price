@@ -8,6 +8,7 @@
 secrets/
 secrets.*
 credentials.*
+!/src/backend/pricing_api/pricing_api/credentials.py
 *service-account*.json
 client_secret*.json
 .aws/
@@ -61,3 +62,6 @@ checkpoints/
 .idea/
 *.swp
 .DS_Store
+
+# Local retrieval data, model cache and Chroma
+/.retrieval/

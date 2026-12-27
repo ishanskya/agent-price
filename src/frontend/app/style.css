@@ -11,3 +11,12 @@ button:focus-visible { outline: 3px solid #e49055; outline-offset: 3px; }
 .ticket {
   background: radial-gradient(circle at top right, #275747, transparent 70%), #12372c;
 }
+.panel { @apply rounded-3xl border border-black/10 bg-white p-6 sm:p-8; }
+.field { @apply mt-2 block w-full rounded-xl border border-black/20 p-3 focus:outline-emerald-700; }
+.badge { @apply rounded-full bg-[#e6eadf] px-3 py-1 text-xs font-semibold capitalize; }
+
+.product-scene canvas {
+  touch-action: none;
+  cursor: grab !important;
+}
+.product-scene canvas:active { cursor: grabbing !important; }

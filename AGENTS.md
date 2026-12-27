@@ -7,3 +7,4 @@
 - Use React, strict TypeScript and Tailwind in `src/frontend/app/`. Keep all secrets server-side. Update the ignored root .env locally and document settings in .env.example with safe defaults.
 - Use Make from the repository root. Refresh uv.lock with uv lock after dependency changes and package-lock.json with npm install in src/frontend. Run make check before handoff. Mock network boundaries in tests and never silently substitute demo prices for provider errors.
 - Keep Day 1 focused on single-product estimates. Document any changes to the API, setup or provider behavior.
+- Before committing, run `make check-secrets` on the final staged snapshot and review staged paths. Never stage private environment files or admin passwords or hashes. Install the local guard with `make install-hooks` without replacing existing hooks.

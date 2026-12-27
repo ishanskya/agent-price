@@ -48,7 +48,15 @@ def test_cached_settings_and_lazy_cleanup(monkeypatch):
 
 def test_schema_contract():
     schema = create_app().openapi()
-    assert set(schema["paths"]) == {"/api/status", "/api/estimate"}
+    assert set(schema["paths"]) == {
+        "/api/status",
+        "/api/estimate",
+        "/api/admin/status",
+        "/api/admin/download",
+        "/api/admin/projection",
+        "/api/admin/rebuild",
+        "/api/admin/jobs/{uid}",
+    }
     assert {"EstimateRequest", "EstimateResponse", "StatusResponse"} <= schema["components"][
         "schemas"
     ].keys()

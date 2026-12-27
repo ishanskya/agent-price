@@ -1,4 +1,4 @@
-# CapStone · Day 1
+# CapStone · Pricing and training data
 
 Estimate the USD price of one described product. The default demo returns a fixed **$129** for every valid input so you can test the whole interface offline after installation.
 
@@ -56,4 +56,90 @@ Each worker builds a reusable `llm.Preprocessor` on the first estimate requestin
 
 To host your own service, obtain access to meta-llama/Llama-3.2-3B and create a Modal secret named huggingface-secret containing HF_TOKEN with read access. Choose a unique PRICER_MODAL_APP to avoid replacing another deployment. Run `make deploy` only when ready to publish, then enable modal mode and restart the API. The T4 container loads the pinned ed-donner adapter in 4-bit mode, uses the hf-hub-cache volume and scales to zero. Cold starts can take several minutes.
 
-Keep the local API on loopback. It has no authentication or spending controls. Never put credentials in frontend settings or .env.example.
+Keep the local API on loopback. Public estimates have no authentication or spending controls. Never put credentials in frontend settings or .env.example.
+
+## Day 2 · Admin data library
+
+Use Node 24. From the repository root run the following once, then use `make dev` on subsequent starts.
+
+```sh
+make setup
+make retrieval-setup
+make admin-setup
+make dev
+```
+
+### Set up or change the admin login
+
+Run `make admin-setup` from the repository root in a **private interactive terminal**. Enter your username, password and repeated password. All inputs are hidden. Setup writes the username and a salted Argon2id password hash to the ignored root `.env` with owner-only permissions (`0600`). It never stores the typed password. Rerunning setup replaces the two admin settings and removes the legacy plaintext password key while preserving unrelated settings. It does not start the app or modify datasets or indexes.
+
+**Upgrading from plaintext configuration** requires rerunning setup and restarting the API. There is no plaintext fallback. Remove any legacy password exported in your shell or deployment environment. Rotate previously exposed passwords.
+
+The minimum is **six characters**. Lowercase alone is fine. No uppercase letters, digits or symbols are required. Choose a longer unique password outside a local demo. This Basic login uses printable ASCII. Spaces in passwords are preserved. The username must be nonblank and cannot contain a colon (the Basic separator) or `${` (dotenv variable expansion).
+
+Start the app with `make dev`, or restart the API if already running so it reloads the credentials. Open [Admin](http://localhost:5173/#admin). Missing or invalid credentials in configuration disable admin access. Sign out clears the in-memory Basic header and Redux query cache. Reloading also clears the session. Neither action cancels background jobs.
+
+Keep both servers on loopback. HTTP Basic requires HTTPS beyond localhost. Use a trusted same-origin proxy preserving host and scheme, disable authorization header logging and avoid permissive CORS. Admin POST requests require `X-Capstone-Admin: 1` and reject foreign browser origins and cross-site fetch metadata. Public pricing remains separate. Never enable public access to a paid pricing instance without additional controls.
+
+Select Lite or Full, then **Download dataset** to fetch the entire pinned training split to the backend. Full uses `ed-donner/items_full` and separate storage under `.retrieval/full/`. Check available disk space before downloading. Both use bounded Parquet batches and temporary SQLite storage for cross-shard deduplication. Model weights are shared. Choose a row limit and **Build ChromaDB** or **Rebuild ChromaDB**. The limit applies to indexing only. Download progress counts completed shards, so a single shard can remain indeterminate until transfer finishes.
+
+All five endpoints require Basic authentication. The frontend polls status during active jobs. The index count reflects the last verified published manifest. Use `make index-status` for a direct Chroma check.
+
+| Endpoint | Input and result |
+| --- | --- |
+| GET /api/admin/status?dataset=lite | Dataset rows, published index, default limit and latest job |
+| POST /api/admin/download | JSON `{"dataset":"lite"}`, returns 202 and job ID |
+| POST /api/admin/rebuild | JSON `{"dataset":"lite","limit":10000}`, returns 202 and job ID |
+| GET /api/admin/jobs/{id} | Progress, state and sanitized error |
+| POST /api/admin/projection | JSON `{"dataset":"lite","dimensions":2}`, returns coordinates and product previews |
+
+Run one API worker on local disk. A shared file lock prevents overlapping API and Make operations (409 on conflict). Jobs run in a background thread and persist state under `.retrieval/jobs/`. After an API restart, unfinished jobs are marked interrupted when checked. Retry in Admin for a fresh build or resume from Make with the same dataset and limit. Avoid editing backend code while a job runs because development reload stops the worker.
+
+### Diagnosing admin jobs
+
+Match the job ID and stage shown in Admin with the ignored local log `.retrieval/jobs/events.jsonl`. Run `tail -f .retrieval/jobs/events.jsonl` while retrying. Each line contains UTC time, job ID, action, dataset, requested limit, stage, progress and event. Failure records include a safe hint, exception class and traceback frame basenames, function names and line numbers. No raw exception messages, source lines, local variables, credentials or provider payloads are logged. Older failed jobs do not have retrospective diagnostics.
+
+If a build stops before its first batch, check the stage. The catalog reads the dataset, collection prepares a separate candidate, model loads local MiniLM, embed computes vectors, write saves them, verify checks stored records and publish switches the active manifest. A zero progress count alone does not identify the cause. Check the published index with `make index-status`.
+
+## Local training index commands
+
+The commands default to Lite. For Full append `ARGS="--dataset full"` to the download, validation or status targets. To build a bounded Full index after download use `make index-products ARGS="--dataset full --limit 10000"`.
+
+
+The standalone `src/backend/retrieval` workspace package prepares a persistent Chroma collection. The API and UI continue to use the Day 1 pricing path. Run these commands from the repository root.
+
+```sh
+make retrieval-setup
+make data-download
+make data-validate
+make index-products
+make index-status
+```
+
+The optional `local` extra installs Sentence Transformers including PyTorch. Run `make retrieval-setup` before the first build. Routine `make sync` and `make setup` preserve installed optional packages using uv's inexact sync. A direct exact `uv sync` without the local extra can remove the encoder. If it is missing, rerun `make retrieval-setup`, restart the API and retry. A successful download alone does not test the encoder. No API keys or paid services are needed. The default download fetches the entire pinned 20,000-row train Parquet shard from `ed-donner/items_lite`. Validation and test shards are excluded. The first indexing run downloads pinned `sentence-transformers/all-MiniLM-L6-v2` weights and embeds summaries locally on CPU. Both revisions are in `retrieval/source.py`. Use `HF_HUB_OFFLINE=1` with cached files.
+
+The ignored `.retrieval/` directory holds training data, model files, Chroma storage and an atomic index manifest. Run one command at a time. The root `.env` supports these positive integer settings.
+
+| Setting | Default | Meaning |
+| --- | ---: | --- |
+| RETRIEVAL_LIMIT | 10000 | First N source rows before filtering |
+| RETRIEVAL_BATCH | 256 | Maximum products per Chroma write |
+| RETRIEVAL_ENCODE_BATCH | 32 | CPU inference batch size |
+
+For a small first run use `make index-products ARGS="--limit 32 --batch 16 --encode-batch 8"`. Validation skips empty or non-text summaries and nonpositive, missing or nonfinite prices. SHA-256 IDs use whitespace-normalized summaries. The first valid duplicate wins. Each document stores the trimmed summary with a 384-dimensional vector and train, USD price and category metadata. Missing categories use Unknown.
+
+Status checks the saved version, collection metadata and count. A partial run stays partial until all expected IDs are verified. Repeat the same indexing command to resume missing IDs without embedding completed rows. Changed inputs, limits that change the selected rows or incompatible versions require `make index-products ARGS=--rebuild`. A fresh collection is checked in batches against every expected ID, summary, metadata record and finite 384-dimensional embedding. Only then does an atomic manifest update publish it and remove the replaced collection. Failed or interrupted candidates may remain on disk. After an interrupted rebuild resume without the rebuild flag. No similarity search or pricing integration is enabled.
+
+### Visualize existing embeddings
+
+Sign in at [Admin](http://localhost:5173/#admin), select Lite or Full, then choose **2D** (default) or **3D** under Product clusters. Click **View plot** to run the selected fit. Selecting a radio button alone never starts a projection. Hover over a point for the category, price and description preview. Click legend entries to toggle categories. Scroll to zoom and drag to pan in 2D or rotate in 3D. Use the visible rotation, zoom and reset buttons for precise adjustments. If the Plotly canvas is blank, select **Use compatibility view**. This interactive SVG renderer uses the same 3D coordinates and activates automatically when WebGL 2 is unavailable or lost. Job polling keeps the displayed snapshot open. Click **View plot** again after a successful rebuild to see the new index.
+
+The protected projection endpoint reads only completed Chroma indexes with at least three distinct product records. It reads all records up to 600, otherwise 30 seeded windows of 20 across the collection. The same sample feeds separate scikit-learn t-SNE fits with random state 42. Small samples use reduced perplexity. No source downloads or embedding model are needed. The plot describes local similarity within the sample. Rare categories may be absent and axes are not comparable between fits.
+
+FastAPI runs each fit in a worker thread and returns the result in the same request. Pricing stays available. The library lock prevents concurrent fits or conflicting writes. Each worker caches up to four results in memory by dataset, collection version, digest and dimension. Rebuilding changes the collection and invalidates reuse. A cold fit may take several seconds.
+
+### Local commit protection
+
+Run `make install-hooks` once per checkout to activate the repo-local pre-commit guard. It leaves existing hooks and custom hook paths untouched. If you maintain your own hook, invoke `make check-secrets` from it and propagate failures. Before committing, review staged paths and run `make check-secrets` or `make check`. These scan the Git index, including forced adds and partially staged content. Private environment filenames, nonempty PRICER_ADMIN_PASSWORD or PRICER_ADMIN_PASSWORD_HASH assignments and recognizable Argon2 hashes are blocked. Only empty credential placeholders belong in the root `.env.example`.
+
+The local hook can be bypassed or removed and is not installed automatically in other clones. It cannot recognize every arbitrary password string, renamed secret or encoded value, erase Git objects created by staging, or clean history. Never paste credentials into source or stage private files. Rotate any credentials exposed outside the private setup flow.

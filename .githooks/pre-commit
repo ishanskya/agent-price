@@ -1,0 +1,51 @@
+#!/usr/bin/env python3
+"""Scan Git's proposed snapshot, including forced adds and partially staged files."""
+import re
+import subprocess
+import sys
+from pathlib import PurePosixPath
+
+ASSIGNMENT = re.compile(
+    rb"""(?i)(?<![a-z0-9_])PRICER_ADMIN_PASSWORD(?:_HASH)?["']?[ \t]*(?:=|:)[ \t]*([^\r\n]*)"""
+)
+HASH = re.compile(rb"\$argon2(?:id|i|d)\$v=\d+\$m=\d+")
+
+
+def private_path(path):
+    name = PurePosixPath(path).name.lower()
+    return path != ".env.example" and (
+        name.startswith(".env") or name.endswith(".env") or ".env." in name
+    )
+
+
+def unsafe(data):
+    if HASH.search(data):
+        return True
+    for match in ASSIGNMENT.finditer(data.replace(b"\x00", b"")):
+        value = match[1].strip()
+        if value not in (b"", b'""', b"''"):
+            return True
+    return False
+
+
+def git(*args):
+    return subprocess.check_output(["git", *args])
+
+
+def main():
+    entries = git("ls-files", "--stage", "--full-name", "-z")
+    for entry in entries.split(b"\0"):
+        if not entry:
+            continue
+        meta, path = entry.split(b"\t", 1)
+        mode, oid, stage = meta.split()
+        if private_path(path.decode(errors="replace")):
+            sys.exit("Commit blocked: private environment file in Git index.")
+        if stage != b"0":
+            sys.exit("Commit blocked: unmerged index.")
+        if mode != b"160000" and unsafe(git("cat-file", "blob", oid.decode())):
+            sys.exit("Commit blocked: possible admin credential in Git index. Values withheld.")
+
+
+if __name__ == "__main__":
+    main()
