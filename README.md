@@ -58,6 +58,30 @@ To host your own service, obtain access to meta-llama/Llama-3.2-3B and create a 
 
 Keep the local API on loopback. Public estimates have no authentication or spending controls. Never put credentials in frontend settings or .env.example.
 
+## Single-product pricing methods
+
+The public page shares one description and optional cleanup choice. Each button sends one new request. Viewing the page or choosing a sample never runs a provider. Results stay side by side until the input changes. A separate Ensemble run calls both providers again, even if individual estimates are displayed. Use Ensemble alone if you want both component prices in one request.
+
+| Action | Endpoint | Behavior |
+| --- | --- | --- |
+| Specialist | POST `/api/estimate` | Existing fixed demo or live Modal estimate |
+| Frontier | POST `/api/estimate/frontier` | Local MiniLM search and one LiteLLM estimate with five comparables |
+| Ensemble | POST `/api/estimate/ensemble` | 80% live Specialist plus 20% Frontier, rounded to cents |
+
+The ensemble is a fixed linear combination. For example, $100 from Specialist and $50 from Frontier give $90. No fitting or third agent is involved. Optional cleanup runs once per request before either agent. The same cleaned text goes to both.
+
+All three POSTs accept `{"description":"USB microphone","cleanup":false}`. Frontier and Ensemble return the usual description, amount and currency plus five comparable descriptions, categories and USD prices. Ensemble adds `specialist_amount`, `frontier_amount`, `specialist_weight` and `frontier_weight`. GET `/api/pricing/options` reports the configured availability, dataset and weights without loading the encoder or checking credentials with a provider.
+
+### Enable Frontier locally
+
+1. Run `make retrieval-setup` and `make index-status`. Use a published Lite index with at least five valid products and cached MiniLM weights. For a new installation follow the index commands below. Search uses the pinned CPU encoder in offline mode and never builds an index or downloads a model.
+2. In the ignored root `.env`, set `PRICER_FRONTIER_ENABLED=true` and supply `PRICER_FRONTIER_KEY` privately. The default model is `openai/gpt-5.1` with `PRICER_FRONTIER_REASONING_EFFORT=none`. Override `PRICER_FRONTIER_MODEL` with a compatible LiteLLM model and leave reasoning effort empty if unsupported. Use `PRICER_FRONTIER_DATASET=full` only after publishing Full. The default is `lite`.
+3. Restart the API and reload the page. Use `make dev` if starting both servers. Check `GET /api/pricing/options` for `frontier` and `ensemble`. Both remain false if the enable flag is off or the dedicated key is blank. Frontier is independently billable even with Specialist in demo mode. Ensemble also requires `PRICER_MODE=modal` and a working Modal service. Keep the public API private to your machine.
+
+Frontier selects the five nearest distinct valid training summaries from up to 25 Chroma candidates, sending up to 1,000 characters per summary, category and price along with the target to the model. The prompt treats these as untrusted data. The model must return a single positive USD amount. The API exposes these training excerpts to the caller. Only enable this for data you can share.
+
+Unavailable configuration or a missing, busy or incompatible index returns 503. Invalid provider results return 502. Explicit timeout errors return 504. LiteLLM uses a 60-second timeout with retries disabled. Modal uses the existing service timeout. Frontier runs first in Ensemble so retrieval failure skips Modal. Partial failures never substitute demo prices. Earlier successful provider calls may still incur costs.
+
 ## Day 2 · Admin data library
 
 Use Node 24. From the repository root run the following once, then use `make dev` on subsequent starts.
@@ -106,7 +130,7 @@ If a build stops before its first batch, check the stage. The catalog reads the 
 The commands default to Lite. For Full append `ARGS="--dataset full"` to the download, validation or status targets. To build a bounded Full index after download use `make index-products ARGS="--dataset full --limit 10000"`.
 
 
-The standalone `src/backend/retrieval` workspace package prepares a persistent Chroma collection. The API and UI continue to use the Day 1 pricing path. Run these commands from the repository root.
+The standalone `src/backend/retrieval` workspace package prepares a persistent Chroma collection. Specialist pricing remains independent of this index. Run these commands from the repository root.
 
 ```sh
 make retrieval-setup
@@ -128,7 +152,7 @@ The ignored `.retrieval/` directory holds training data, model files, Chroma sto
 
 For a small first run use `make index-products ARGS="--limit 32 --batch 16 --encode-batch 8"`. Validation skips empty or non-text summaries and nonpositive, missing or nonfinite prices. SHA-256 IDs use whitespace-normalized summaries. The first valid duplicate wins. Each document stores the trimmed summary with a 384-dimensional vector and train, USD price and category metadata. Missing categories use Unknown.
 
-Status checks the saved version, collection metadata and count. A partial run stays partial until all expected IDs are verified. Repeat the same indexing command to resume missing IDs without embedding completed rows. Changed inputs, limits that change the selected rows or incompatible versions require `make index-products ARGS=--rebuild`. A fresh collection is checked in batches against every expected ID, summary, metadata record and finite 384-dimensional embedding. Only then does an atomic manifest update publish it and remove the replaced collection. Failed or interrupted candidates may remain on disk. After an interrupted rebuild resume without the rebuild flag. No similarity search or pricing integration is enabled.
+Status checks the saved version, collection metadata and count. A partial run stays partial until all expected IDs are verified. Repeat the same indexing command to resume missing IDs without embedding completed rows. Changed inputs, limits that change the selected rows or incompatible versions require `make index-products ARGS=--rebuild`. A fresh collection is checked in batches against every expected ID, summary, metadata record and finite 384-dimensional embedding. Only then does an atomic manifest update publish it and remove the replaced collection. Failed or interrupted candidates may remain on disk. After an interrupted rebuild resume without the rebuild flag. Frontier search reads only the published collection.
 
 ### Visualize existing embeddings
 

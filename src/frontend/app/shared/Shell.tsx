@@ -36,9 +36,9 @@ export const Shell = ({
           {!admin && (
             <span className="hidden sm:block text-sm">
               {data?.mode === 'modal'
-                ? 'Modal · Live'
+                ? 'Specialist · Live'
                 : data
-                  ? 'Demo mode'
+                  ? 'Specialist · Demo'
                   : 'Connecting…'}
             </span>
           )}

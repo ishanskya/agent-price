@@ -40,6 +40,7 @@ it('prices with cleanup, gates the library, polls a job and signs out', async ()
     {} as WebGL2RenderingContext,
   )
   const fits: number[] = []
+  const pricingCalls: string[] = []
   let polls = 0
   let running = false
   let selected = ''
@@ -55,7 +56,35 @@ it('prices with cleanup, gates the library, polls a job and signs out', async ()
           : input
       const path = new URL(request.url).pathname
       if (path === '/api/status')
-        return Response.json({ mode: 'demo', cleanup: true })
+        return Response.json({ mode: 'modal', cleanup: true })
+      if (path === '/api/pricing/options')
+        return Response.json({
+          frontier: true,
+          ensemble: true,
+          dataset: 'lite',
+          specialist_weight: 0.8,
+          frontier_weight: 0.2,
+        })
+      if (path.startsWith('/api/estimate/')) {
+        pricingCalls.push(path)
+        expect(request.headers.has('authorization')).toBe(false)
+        return Response.json({
+          description: 'cleaned',
+          amount: path.endsWith('ensemble') ? 90 : 50,
+          currency: 'USD',
+          comparables: [
+            { description: 'comparable', price: 25, category: 'Audio' },
+          ],
+          ...(path.endsWith('ensemble')
+            ? {
+                specialist_amount: 100,
+                frontier_amount: 50,
+                specialist_weight: 0.8,
+                frontier_weight: 0.2,
+              }
+            : {}),
+        })
+      }
       if (path === '/api/estimate') {
         expect(await request.json()).toEqual({
           description: 'mic',
@@ -119,6 +148,20 @@ it('prices with cleanup, gates the library, polls a job and signs out', async ()
   await user.click(await screen.findByRole('checkbox'))
   await user.click(screen.getByText('Estimate price'))
   await screen.findByText('cleaned')
+  expect(pricingCalls).toEqual([])
+  await user.click(screen.getByText('Run Frontier'))
+  await user.click(await screen.findByText('View five comparable products'))
+  await screen.findByText('comparable')
+  await user.click(screen.getByText('Run Ensemble'))
+  await screen.findByText('$90.00')
+  await screen.findByText('Specialist · 80%')
+  await screen.findByText('Frontier · 20%')
+  expect(pricingCalls).toEqual([
+    '/api/estimate/frontier',
+    '/api/estimate/ensemble',
+  ])
+  await user.type(screen.getByRole('textbox'), 'x')
+  expect(screen.queryByText('$90.00')).toBeNull()
   await user.click(screen.getByText('Admin'))
   await screen.findByText('Admin sign in')
   expect(screen.queryByText('Download dataset')).toBeNull()

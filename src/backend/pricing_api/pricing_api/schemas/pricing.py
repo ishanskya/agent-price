@@ -11,3 +11,29 @@ class EstimateResponse(BaseModel):
     description: str
     amount: float
     currency: str
+
+
+class PricingOptions(BaseModel):
+    frontier: bool
+    ensemble: bool
+    dataset: str
+    specialist_weight: float
+    frontier_weight: float
+
+
+class ComparableResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    description: str
+    category: str
+    price: float = Field(gt=0, allow_inf_nan=False)
+
+
+class FrontierResponse(EstimateResponse):
+    comparables: list[ComparableResponse] = Field(min_length=5, max_length=5)
+
+
+class EnsembleResponse(FrontierResponse):
+    specialist_amount: float
+    frontier_amount: float
+    specialist_weight: float
+    frontier_weight: float

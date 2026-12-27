@@ -18,6 +18,12 @@ class Settings(BaseSettings):
     encode_batch: int = Field(default=32, validation_alias="RETRIEVAL_ENCODE_BATCH", gt=0, le=1024)
     mode: Literal["demo", "modal"] = "demo"
     modal_app: str = "pricer-service"
+    frontier_enabled: bool = False
+    frontier_model: str = "openai/gpt-5.1"
+    frontier_key: SecretStr = SecretStr("")
+    frontier_dataset: Literal["lite", "full"] = "lite"
+    frontier_reasoning_effort: str = "none"
+
     cleanup_model: str = ""
     cleanup_url: str = "http://127.0.0.1:11434/v1"
     cleanup_key: SecretStr = SecretStr("")

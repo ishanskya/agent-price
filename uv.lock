@@ -33,11 +33,17 @@ name = "agents"
 version = "0.1.0"
 source = { editable = "src/backend/agents" }
 dependencies = [
+    { name = "llm" },
     { name = "modal" },
+    { name = "retrieval" },
 ]
 
 [package.metadata]
-requires-dist = [{ name = "modal", specifier = ">=1,<2" }]
+requires-dist = [
+    { name = "llm", editable = "src/backend/llm" },
+    { name = "modal", specifier = ">=1,<2" },
+    { name = "retrieval", editable = "src/backend/retrieval" },
+]
 
 [[package]]
 name = "aiohappyeyeballs"
@@ -2884,6 +2890,7 @@ name = "pricing-api"
 version = "0.1.0"
 source = { editable = "src/backend/pricing_api" }
 dependencies = [
+    { name = "agents" },
     { name = "argon2-cffi" },
     { name = "fastapi" },
     { name = "filelock" },
@@ -2897,6 +2904,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
+    { name = "agents", editable = "src/backend/agents" },
     { name = "argon2-cffi", specifier = ">=23.1" },
     { name = "fastapi", specifier = ">=0.115" },
     { name = "filelock", specifier = ">=3" },

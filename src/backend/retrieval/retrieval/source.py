@@ -47,21 +47,22 @@ def download(root: Path, dataset=DATASETS["lite"], progress=None):
             progress(number, dataset.shards)
 
 
-def model_path(root):
+def model_path(root, *, offline=False):
     from huggingface_hub import snapshot_download
 
     # A weight file alone does not mean a prior download finished.
     ready = root / f"{MODEL_REV}.ready"
     path = snapshot_download(
         MODEL,
-        local_files_only=ready.exists(),
+        local_files_only=offline or ready.exists(),
         revision=MODEL_REV,
         token=False,
         cache_dir=root / "models",
         allow_patterns=["*.json", "*.txt", "model.safetensors", "1_Pooling/config.json"],
         ignore_patterns=["onnx/*", "openvino/*"],
     )
-    ready.touch()
+    if not offline:
+        ready.touch()
     return path
 
 
@@ -106,10 +107,12 @@ def validate(rows, split="train"):
     return list(products.values()), invalid, duplicates
 
 
-def encoder(root, batch_size):
+def encoder(root, batch_size, *, offline=False):
     from sentence_transformers import SentenceTransformer
 
-    model = SentenceTransformer(model_path(root), local_files_only=True, device="cpu")
+    model = SentenceTransformer(
+        model_path(root, offline=offline), local_files_only=True, device="cpu"
+    )
     return lambda texts: model.encode(
         texts, batch_size=batch_size, show_progress_bar=False
     ).tolist()

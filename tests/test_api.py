@@ -51,6 +51,9 @@ def test_schema_contract():
     assert set(schema["paths"]) == {
         "/api/status",
         "/api/estimate",
+        "/api/estimate/frontier",
+        "/api/estimate/ensemble",
+        "/api/pricing/options",
         "/api/admin/status",
         "/api/admin/download",
         "/api/admin/projection",

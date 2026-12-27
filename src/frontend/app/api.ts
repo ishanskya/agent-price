@@ -31,7 +31,24 @@ type Library = {
   job: Job | null
 }
 type Status = { mode: 'demo' | 'modal'; cleanup: boolean }
-type Estimate = { description: string; amount: number; currency: string }
+export type Method = 'specialist' | 'frontier' | 'ensemble'
+export type PricingOptions = {
+  frontier: boolean
+  ensemble: boolean
+  dataset: Dataset
+  specialist_weight: number
+  frontier_weight: number
+}
+export type Estimate = {
+  description: string
+  amount: number
+  currency: string
+  comparables?: { description: string; price: number; category: string }[]
+  specialist_amount?: number
+  frontier_amount?: number
+  specialist_weight?: number
+  frontier_weight?: number
+}
 
 let authorization = ''
 export const signIn = async (user: string, password: string) => {
@@ -70,10 +87,19 @@ const api = createApi({
   tagTypes: ['Library'],
   endpoints: (build) => ({
     status: build.query<Status, void>({ query: () => 'status' }),
+    pricingOptions: build.query<PricingOptions, void>({
+      query: () => 'pricing/options',
+    }),
     estimate: build.mutation<
       Estimate,
-      { description: string; cleanup: boolean }
-    >({ query: (body) => ({ url: 'estimate', method: 'POST', body }) }),
+      { method: Method; description: string; cleanup: boolean }
+    >({
+      query: ({ method, ...body }) => ({
+        url: method === 'specialist' ? 'estimate' : 'estimate/' + method,
+        method: 'POST',
+        body,
+      }),
+    }),
     library: build.query<Library, Dataset>({
       query: (dataset) => 'admin/status?dataset=' + dataset,
       providesTags: ['Library'],
@@ -107,6 +133,7 @@ export const signOut = () => {
 }
 export const {
   useStatusQuery,
+  usePricingOptionsQuery,
   useEstimateMutation,
   useLibraryQuery,
   useProjectionMutation,
