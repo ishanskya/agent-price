@@ -65,3 +65,7 @@ install-hooks:
 check-deals:
 	$(BIN)/pytest -q tests/test_deals.py
 	npm --prefix $(FRONTEND) test -- tests/deals.test.tsx
+
+.PHONY: admin-add
+admin-add:
+	$(BIN)/python -m pricing_api.admin_setup --add

@@ -1,55 +1,41 @@
-"""Durable last-run snapshot. A process-safe lease covers both planner endpoints."""
+"""Per-admin run history. A process-safe lease covers both planner endpoints."""
 
-import json
 from threading import Thread
 from time import time
-from uuid import uuid4
 
 from fastapi import HTTPException
-from filelock import FileLock, Timeout
 
 from agents.progress import observer
 from deals.store import Conflict, RateLimited
+from deals.workflows import Busy, Lease, active, snapshot
 from pricing_api.schemas.deals import PlanResponse
 
 
-def acquire(store):
-    lock = FileLock(str(store.path) + ".planner.lock", thread_local=False)
+def acquire(store, owner):
     try:
-        lock.acquire(timeout=0)
-    except Timeout as exc:
+        return Lease(store, "planner:" + owner)
+    except Busy as exc:
         raise HTTPException(409, "A planner run is already active.") from exc
-    return lock
 
 
-def latest(store):
-    path = store.path.with_suffix(".planner.json")
-    if not path.exists():
-        return None
-    data = json.loads(path.read_text())
-    if data["state"] == "running":
-        try:
-            lock = acquire(store)
-        except HTTPException:
-            return data
-        try:
-            data = json.loads(path.read_text())
-            if data["state"] == "running":
-                data.update(
-                    state="failed",
-                    error="Run interrupted. Check Notifications before retrying.",
-                    ended=data["events"][-1]["at"],
-                )
-        finally:
-            lock.release()
+def latest(store, owner=""):
+    scope = "planner:" + owner
+    data = snapshot(store, scope, owner=owner)
+    if data and data["state"] == "running" and not active(store, scope, data["id"]):
+        data = snapshot(store, scope, uid=data["id"], owner=owner)
+        if data["state"] == "running":
+            data.update(
+                state="failed",
+                error="Run interrupted. Check Notifications before retrying.",
+                ended=data["events"][-1]["at"],
+            )
     return data
 
 
-def start(store, action, sources, notify):
-    lock = acquire(store)
-    path = store.path.with_suffix(".planner.json")
+def start(store, action, sources, notify, owner=""):
+    lock = acquire(store, owner)
     data = {
-        "id": uuid4().hex,
+        "id": lock.token,
         "state": "running",
         "started": time(),
         "ended": None,
@@ -61,9 +47,7 @@ def start(store, action, sources, notify):
     }
 
     def save():
-        temp = path.with_suffix(".tmp")
-        temp.write_text(json.dumps(data))
-        temp.replace(path)
+        lock.save("planner:" + owner, owner, data)
 
     def event(agent, detail, state="active"):
         data["events"].append({"agent": agent, "detail": detail, "state": state, "at": time()})

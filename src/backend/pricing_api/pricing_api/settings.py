@@ -11,6 +11,7 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=".env", env_prefix="PRICER_", extra="ignore", frozen=True
     )
+    database_url: SecretStr = SecretStr("")
     admin_username: SecretStr = SecretStr("")
     admin_password_hash: SecretStr = SecretStr("")
     retrieval_limit: int = Field(default=10000, validation_alias="RETRIEVAL_LIMIT", gt=0)

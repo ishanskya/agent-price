@@ -1,13 +1,15 @@
-"""Single-user feed settings and expiring selections. No credentials."""
+"""Shared feed settings and expiring selections. No credentials."""
 
 import json
-import sqlite3
-from contextlib import contextmanager
 from dataclasses import asdict
 from pathlib import Path
 from time import time
 from uuid import uuid4
 
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+
+from deals.database import Database, deliveries, feeds, limits, offers, surfaced
 from deals.rss import Feed, Offer, identity
 
 DEFAULTS = [
@@ -27,133 +29,129 @@ class RateLimited(RuntimeError):
     pass
 
 
-class Store:
-    def __init__(self, path=Path(".deals/deals.sqlite3"), clock=time):
-        self.path = path
+class Store(Database):
+    def __init__(self, path=Path(".deals/deals.sqlite3"), clock=time, *, url=""):
         self.clock = clock
-        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        with self.transaction() as db:
-            db.execute("CREATE TABLE IF NOT EXISTS surfaced(link TEXT PRIMARY KEY)")
-            first = db.execute("SELECT 1 FROM sqlite_master WHERE name='feeds'").fetchone() is None
-            db.execute(
-                "CREATE TABLE IF NOT EXISTS feeds(id INTEGER PRIMARY KEY AUTOINCREMENT,category TEXT,url TEXT UNIQUE,enabled INTEGER DEFAULT 1)"
-            )
-            if first:
-                db.executemany("INSERT INTO feeds(category,url) VALUES (?,?)", DEFAULTS)
-            db.execute(
-                "CREATE TABLE IF NOT EXISTS offers(scan TEXT,id TEXT,created REAL,link TEXT,data TEXT,PRIMARY KEY(scan,id))"
-            )
-            db.execute(
-                "CREATE TABLE IF NOT EXISTS deliveries(link TEXT PRIMARY KEY,created REAL,state TEXT)"
-            )
-            db.execute("CREATE TABLE IF NOT EXISTS limits(action TEXT PRIMARY KEY,started REAL)")
+        super().__init__(path, url)
 
-    @contextmanager
-    def transaction(self):
-        db = sqlite3.connect(self.path)
+    def add_admin(self, name, digest):
         try:
-            with db:
-                db.execute("BEGIN IMMEDIATE")
-                yield db
-        finally:
-            db.close()
+            super().add_admin(name, digest)
+        except IntegrityError as exc:
+            raise Conflict("Duplicate administrator") from exc
 
     def feeds(self, enabled=False):
-        with self.transaction() as db:
+        with self.engine.connect() as db:
             return [
                 Feed(i, c, url, bool(on))
-                for i, c, url, on in db.execute("SELECT * FROM feeds ORDER BY id")
+                for i, c, url, on in db.execute(select(feeds).order_by(feeds.c.id))
                 if on or not enabled
             ]
 
     def put(self, category, url, enabled, feed_id=None):
-        with self.transaction() as db:
-            if feed_id is None:
-                feed_id = db.execute(
-                    "INSERT INTO feeds(category,url,enabled) VALUES(?,?,?)",
-                    (category, url, enabled),
-                ).lastrowid
-            elif not db.execute(
-                "UPDATE feeds SET category=?,url=?,enabled=? WHERE id=?",
-                (category, url, enabled, feed_id),
-            ).rowcount:
-                raise Conflict("Unknown feed")
-            return Feed(feed_id, category, url, enabled)
+        values = {"category": category, "url": url, "enabled": int(enabled)}
+        try:
+            with self.transaction() as db:
+                if feed_id is None:
+                    feed_id = db.execute(feeds.insert().values(**values)).inserted_primary_key[0]
+                elif not db.execute(
+                    feeds.update().where(feeds.c.id == feed_id).values(**values)
+                ).rowcount:
+                    raise Conflict("Unknown feed")
+                return Feed(feed_id, category, url, enabled)
+        except IntegrityError as exc:
+            raise Conflict("This feed already exists.") from exc
 
     def remove(self, feed_id):
         with self.transaction() as db:
-            if not db.execute("DELETE FROM feeds WHERE id=?", (feed_id,)).rowcount:
+            if not db.execute(feeds.delete().where(feeds.c.id == feed_id)).rowcount:
                 raise Conflict("Unknown feed")
 
     def throttle(self, db, action, interval):
         now = self.clock()
-        if db.execute(
-            "SELECT 1 FROM limits WHERE action=? AND started>?", (action, now - interval)
-        ).fetchone():
+        match = limits.c.action == action
+        last = db.scalar(select(limits.c.started).where(match))
+        if last is not None and last > now - interval:
             raise RateLimited
-        db.execute("INSERT OR REPLACE INTO limits VALUES(?,?)", (action, now))
+        db.execute(limits.delete().where(match))
+        db.execute(limits.insert().values(action=action, started=now))
 
-    def reserve_scan(self):
+    def reserve_scan(self, owner=None):
         with self.transaction() as db:
-            self.throttle(db, "scan", 30)
+            self.throttle(db, "scan" if not owner else "scan:" + owner, 30)
 
     def prune(self, db):
-        db.execute("DELETE FROM offers WHERE created<=?", (self.clock() - TTL,))
-        db.execute("DELETE FROM deliveries WHERE created<=?", (self.clock() - 86400,))
+        db.execute(offers.delete().where(offers.c.created <= self.clock() - TTL))
+        db.execute(deliveries.delete().where(deliveries.c.created <= self.clock() - 86400))
 
     def remember(self, items):
         scan = uuid4().hex
         now = self.clock()
         with self.transaction() as db:
             self.prune(db)
-            db.executemany(
-                "INSERT INTO offers VALUES(?,?,?,?,?)",
-                [(scan, o.source_id, now, identity(o.url), json.dumps(asdict(o))) for o in items],
-            )
+            rows = [
+                {
+                    "scan": scan,
+                    "id": o.source_id,
+                    "created": now,
+                    "link": identity(o.url),
+                    "data": json.dumps(asdict(o)),
+                }
+                for o in items
+            ]
+            if rows:
+                db.execute(offers.insert(), rows)
         return scan
 
     def recent(self):
         with self.transaction() as db:
             self.prune(db)
+            query = (
+                select(offers.c.scan, offers.c.data, deliveries.c.state)
+                .select_from(offers.outerjoin(deliveries, deliveries.c.link == offers.c.link))
+                .order_by(offers.c.created.desc(), offers.c.id.desc())
+            )
             return [
-                {"scan_id": scan, "deal": Offer(**json.loads(data)), "state": state}
-                for scan, data, state in db.execute(
-                    "SELECT o.scan,o.data,d.state FROM offers o LEFT JOIN deliveries d ON d.link=o.link ORDER BY o.created DESC,o.rowid DESC"
-                )
+                {"scan_id": s, "deal": Offer(**json.loads(d)), "state": state}
+                for s, d, state in db.execute(query)
             ]
 
     def claim(self, scan, source_id):
         with self.transaction() as db:
             self.prune(db)
             row = db.execute(
-                "SELECT link,data FROM offers WHERE scan=? AND id=?", (scan, source_id)
-            ).fetchone()
+                select(offers.c.link, offers.c.data).where(
+                    offers.c.scan == scan, offers.c.id == source_id
+                )
+            ).first()
             if not row:
                 raise Conflict("Unknown or expired selection.")
             link, data = row
-            if db.execute("SELECT 1 FROM deliveries WHERE link=?", (link,)).fetchone():
+            if db.scalar(select(deliveries.c.link).where(deliveries.c.link == link)):
                 raise Conflict("This offer already has a delivery attempt.")
             self.throttle(db, "send", 10)
-            db.execute("INSERT INTO deliveries VALUES(?,?,?)", (link, self.clock(), "pending"))
+            db.execute(deliveries.insert().values(link=link, created=self.clock(), state="pending"))
             return Offer(**json.loads(data))
 
     def finish(self, offer, state):
         with self.transaction() as db:
-            db.execute("UPDATE deliveries SET state=? WHERE link=?", (state, identity(offer.url)))
+            db.execute(
+                deliveries.update()
+                .where(deliveries.c.link == identity(offer.url))
+                .values(state=state)
+            )
 
     def unseen(self, items):
-        with self.transaction() as db:
+        with self.engine.connect() as db:
             return [
                 o
                 for o in items
-                if not db.execute(
-                    "SELECT 1 FROM surfaced WHERE link=?", (identity(o.url),)
-                ).fetchone()
+                if not db.scalar(select(surfaced.c.link).where(surfaced.c.link == identity(o.url)))
             ]
 
     def surface(self, offer):
-        with self.transaction() as db:
-            if not db.execute(
-                "INSERT OR IGNORE INTO surfaced VALUES(?)", (identity(offer.url),)
-            ).rowcount:
-                raise Conflict("Another run already surfaced this offer.")
+        try:
+            with self.transaction() as db:
+                db.execute(surfaced.insert().values(link=identity(offer.url)))
+        except IntegrityError as exc:
+            raise Conflict("Another run already surfaced this offer.") from exc

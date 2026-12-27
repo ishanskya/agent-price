@@ -12,6 +12,7 @@ def scan(
     categories: list[str],
     offset: int,
     *,
+    owner=None,
     unseen=False,
     source_ids=None,
 ):
@@ -23,7 +24,7 @@ def scan(
     batch = feeds[offset : offset + BATCH]
     if not batch:
         raise Conflict("No enabled feeds in this batch. Refresh the categories.")
-    store.reserve_scan()
+    store.reserve_scan(owner)
     candidates, failed = collect(batch)
     if unseen:
         candidates = store.unseen(candidates)

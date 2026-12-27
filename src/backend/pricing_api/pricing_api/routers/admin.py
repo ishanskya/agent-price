@@ -1,4 +1,4 @@
-from functools import cache
+from hashlib import sha256
 from secrets import compare_digest
 from typing import Annotated
 from uuid import UUID
@@ -8,7 +8,7 @@ from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from filelock import Timeout
 
 from pricing_api.credentials import verify_password
-from pricing_api.dependencies import SettingsDep
+from pricing_api.dependencies import SettingsDep, StoreDep
 from pricing_api.schemas.admin import (
     Build,
     DatasetName,
@@ -27,11 +27,16 @@ def authenticate(
     request: Request,
     response: Response,
     settings: SettingsDep,
+    store: StoreDep,
     credentials: Annotated[HTTPBasicCredentials | None, Depends(HTTPBasic(auto_error=False))],
 ):
     username = settings.admin_username.get_secret_value()
     encoded = settings.admin_password_hash.get_secret_value()
-    if not username or not encoded:
+    if credentials and credentials.username != username:
+        account = store.account(credentials.username)
+        if account:
+            username, encoded = account
+    if (not username or not encoded) and not store.configured():
         raise HTTPException(503, "Admin access is not configured.")
     if credentials is None or not (
         compare_digest(credentials.username.encode(), username.encode())
@@ -46,14 +51,24 @@ def authenticate(
     ):
         raise HTTPException(403, "Same-origin admin request required")
     response.headers["Cache-Control"] = "no-store"
+    # Stable, case-sensitive ownership even on case-insensitive SQL collations.
+    kind = (
+        "bootstrap"
+        if credentials.username == settings.admin_username.get_secret_value()
+        else "account"
+    )
+    request.state.admin = sha256(f"{kind}:{credentials.username}".encode()).hexdigest()
+    return request.state.admin
 
 
 router = APIRouter(prefix="/admin", dependencies=[Depends(authenticate)])
 
 
-@cache
-def get_jobs():
-    return Jobs(Library())
+AdminDep = Annotated[str, Depends(authenticate)]
+
+
+def get_jobs(store: StoreDep):
+    return Jobs(Library(), store)
 
 
 JobsDep = Annotated[Jobs, Depends(get_jobs)]
@@ -74,9 +89,9 @@ def job(uid: UUID, jobs: JobsDep) -> Job:
     return result
 
 
-def start(jobs, settings, name, action, limit):
+def start(jobs, settings, name, action, limit, admin):
     try:
-        return jobs.start(name, action, settings, limit)
+        return jobs.start(name, action, settings, limit, admin)
     except Timeout as exc:
         raise HTTPException(409, "Another library task is running.") from exc
     except ValueError as exc:
@@ -84,13 +99,13 @@ def start(jobs, settings, name, action, limit):
 
 
 @router.post("/download", status_code=202)
-def download(body: Selection, jobs: JobsDep, settings: SettingsDep) -> Job:
-    return start(jobs, settings, body.dataset, "download", settings.retrieval_limit)
+def download(body: Selection, jobs: JobsDep, settings: SettingsDep, admin: AdminDep) -> Job:
+    return start(jobs, settings, body.dataset, "download", settings.retrieval_limit, admin)
 
 
 @router.post("/rebuild", status_code=202)
-def rebuild(body: Build, jobs: JobsDep, settings: SettingsDep) -> Job:
-    return start(jobs, settings, body.dataset, "rebuild", body.limit)
+def rebuild(body: Build, jobs: JobsDep, settings: SettingsDep, admin: AdminDep) -> Job:
+    return start(jobs, settings, body.dataset, "rebuild", body.limit, admin)
 
 
 @router.post("/projection")

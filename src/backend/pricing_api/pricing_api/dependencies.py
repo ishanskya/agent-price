@@ -3,7 +3,7 @@ from functools import cache, lru_cache, partial
 from threading import Lock
 from typing import Annotated
 
-from fastapi import Depends, HTTPException
+from fastapi import Depends, HTTPException, Request
 
 from agents import EnsembleAgent, FrontierAgent, MessagingAgent, ScannerAgent
 from agents.planning_agent import AutonomousPlanningAgent
@@ -106,8 +106,14 @@ EnsembleDep = Annotated[EnsembleAgent, Depends(get_ensemble)]
 
 
 @cache
-def get_store() -> Store:
-    return Store()
+def database(url, root):
+    return Store(root / ".deals/deals.sqlite3", url=url.get_secret_value())
+
+
+def get_store(settings: SettingsDep) -> Store:
+    from pathlib import Path
+
+    return database(settings.database_url, Path.cwd())
 
 
 StoreDep = Annotated[Store, Depends(get_store)]
@@ -147,10 +153,16 @@ ScannerDep = Annotated[ScannerAgent, Depends(get_scanner)]
 MessengerDep = Annotated[MessagingAgent, Depends(get_messenger)]
 
 
-def get_planner(settings: SettingsDep, store: StoreDep, scanner: ScannerDep, ensemble: EnsembleDep):
+def get_planner(
+    request: Request,
+    settings: SettingsDep,
+    store: StoreDep,
+    scanner: ScannerDep,
+    ensemble: EnsembleDep,
+):
     return AutonomousPlanningAgent(
         _frontier_client(settings),
-        partial(scan, store, scanner, [], unseen=True),
+        partial(scan, store, scanner, [], unseen=True, owner=request.state.admin),
         ensemble,
         store,
     )

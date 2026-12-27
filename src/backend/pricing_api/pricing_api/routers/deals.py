@@ -1,4 +1,3 @@
-import sqlite3
 from functools import partial
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -15,7 +14,7 @@ from pricing_api.dependencies import (
     get_messenger,
     scan_enabled,
 )
-from pricing_api.routers.admin import authenticate
+from pricing_api.routers.admin import AdminDep, authenticate
 from pricing_api.schemas.deals import (
     Categories,
     FeedInput,
@@ -75,8 +74,6 @@ def save_feed(body, store, feed_id=None):
     try:
         url, _ = resolve(body.url)
         return store.put(body.category, str(url), body.enabled, feed_id)
-    except sqlite3.IntegrityError as exc:
-        raise HTTPException(409, "This feed already exists.") from exc
     except Conflict as exc:
         raise HTTPException(404, "Unknown feed.") from exc
     except Exception as exc:
@@ -123,13 +120,13 @@ def send(body: Selection, store: StoreDep, agent: MessengerDep):
 
 @protected.post("/planner/run")
 def run_plan(
-    body: PlanRequest, planner: PlannerDep, settings: SettingsDep, store: StoreDep
+    admin: AdminDep, body: PlanRequest, planner: PlannerDep, settings: SettingsDep, store: StoreDep
 ) -> PlanResponse:
     offset = (body.batch - 1) * BATCH
     if offset >= len(store.feeds(enabled=True)):
         raise HTTPException(409, "Refresh enabled feeds and select a valid batch.")
     send = partial(notify, store, get_messenger(settings)) if body.notify else None
-    lease = runs.acquire(store)
+    lease = runs.acquire(store, admin)
     try:
         return PlanResponse.model_validate(planner.plan(send, offset=offset))
     except Conflict as exc:
@@ -148,18 +145,20 @@ def run_plan(
 
 
 @protected.get("/planner/latest")
-def latest_plan(store: StoreDep):
-    return runs.latest(store)
+def latest_plan(store: StoreDep, admin: AdminDep):
+    return runs.latest(store, admin)
 
 
 @protected.post("/planner/start", status_code=202)
-def start_plan(body: Launch, planner: PlannerDep, settings: SettingsDep, store: StoreDep):
+def start_plan(
+    admin: AdminDep, body: Launch, planner: PlannerDep, settings: SettingsDep, store: StoreDep
+):
     sources = [f.category for f in store.feeds(enabled=True) if f.id in body.source_ids]
     if len(sources) != len(body.source_ids):
         raise HTTPException(409, "Choose distinct enabled sources.")
     send = partial(notify, store, get_messenger(settings)) if body.notify else None
     planner.scanner = partial(planner.scanner, source_ids=body.source_ids)
-    return runs.start(store, partial(planner.plan, send), sources, body.notify)
+    return runs.start(store, partial(planner.plan, send), sources, body.notify, admin)
 
 
 router.include_router(protected)

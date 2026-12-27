@@ -11,7 +11,7 @@ from dotenv import dotenv_values, set_key, unset_key
 from pricing_api.credentials import MIN_ADMIN_PASSWORD, credential_error, hash_password
 
 
-def main():
+def main(add=False):
     if not sys.stdin.isatty():
         raise SystemExit("Run make admin-setup in a private terminal.")
     warnings.simplefilter("error", GetPassWarning)
@@ -26,6 +26,20 @@ def main():
     if path.is_symlink():
         raise SystemExit("Expected a private regular .env file.")
     encoded = hash_password(password)
+    if add:
+        from deals.store import Conflict
+        from pricing_api.dependencies import get_store
+        from pricing_api.settings import Settings
+
+        settings = Settings()
+        if username == settings.admin_username.get_secret_value() or len(username) > 120:
+            raise SystemExit("Choose a unique username of up to 120 characters.")
+        try:
+            get_store(settings).add_admin(username, encoded)
+        except Conflict as exc:
+            raise SystemExit("Admin already exists.") from exc
+        print("Admin created. Sign in with the new credentials.")
+        return
     with TemporaryDirectory(dir=path.parent) as folder:
         candidate = Path(folder) / ".env"
         candidate.touch(mode=0o600)
@@ -49,4 +63,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    main(add=sys.argv[1:] == ["--add"])
