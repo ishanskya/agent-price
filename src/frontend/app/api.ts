@@ -82,6 +82,9 @@ const request = fetchBaseQuery({
         'removeFeed',
         'inbox',
         'notify',
+        'plan',
+        'startPlan',
+        'latestPlan',
       ].includes(endpoint)
     ) {
       headers.set('Authorization', authorization)

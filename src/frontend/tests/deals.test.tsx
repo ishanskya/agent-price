@@ -22,6 +22,7 @@ it('scans a category publicly and only sends an explicit selection from Admin', 
     enabled: true,
     url: 'https://example.org/feed',
   }
+  let latest: unknown = null
   let sent = 0,
     scans = 0
   const key = crypto.randomUUID()
@@ -78,7 +79,19 @@ it('scans a category publicly and only sends an explicit selection from Admin', 
             job: null,
           })
         case '/api/admin/feeds':
-          return Response.json([feed])
+          return Response.json(
+            feed.enabled
+              ? [feed]
+              : [
+                  feed,
+                  ...Array.from({ length: 5 }, (_, i) => ({
+                    ...feed,
+                    id: i + 2,
+                    enabled: true,
+                    category: 'Group ' + i,
+                  })),
+                ],
+          )
         case '/api/admin/feeds/1':
           expect((await request.json()).enabled).toBe(false)
           feed.enabled = false
@@ -88,6 +101,37 @@ it('scans a category publicly and only sends an explicit selection from Admin', 
             available: true,
             items: [{ deal, scan_id: 'scan', state: sent ? 'accepted' : null }],
           })
+        case '/api/admin/planner/latest':
+          return Response.json(latest)
+        case '/api/admin/planner/start': {
+          const body = await request.json()
+          expect(body.source_ids).toEqual([6])
+          latest = {
+            id: '1',
+            started: 1,
+            ended: 4,
+            state: 'completed',
+            notify: body.notify,
+            sources: ['Group 4'],
+            events: [
+              {
+                agent: 'Scanner',
+                detail: 'Verified offer',
+                at: 2,
+                state: 'completed',
+              },
+            ],
+            result: {
+              deal,
+              estimated: 6000,
+              savings: 1005,
+              notification: body.notify ? 'accepted' : 'not sent',
+              count: 1,
+              failed: 0,
+            },
+          }
+          return Response.json({ id: '1' })
+        }
         case '/api/admin/deals/notify':
           expect(await request.json()).toEqual({
             scan_id: 'scan',
@@ -133,5 +177,23 @@ it('scans a category publicly and only sends an explicit selection from Admin', 
   await waitFor(() => expect(send.hasAttribute('disabled')).toBe(true))
   expect(sent).toBe(1)
   expect(scans).toBe(1)
+  await user.click(screen.getByText('Planner'))
+  await screen.findByText(/Retrieval-augmented generation/)
+  for (const text of [
+    /GPT orchestrates/,
+    /Extracts RSS/,
+    /Combines 20%/,
+    /fine-tuned Llama/,
+    /GPT writes/,
+  ])
+    expect(screen.getByText(text)).toBeTruthy()
+  await user.click(await screen.findByText('Clear selection'))
+  await user.click(screen.getByText('Group 4'))
+  await user.click(screen.getByText('Run preview'))
+  await screen.findByText('Pushover: not sent')
+  await user.click(screen.getByLabelText(/Allow one alert/))
+  await user.click(screen.getByText('Run and allow alert'))
+  await screen.findByText('Pushover: accepted')
+  expect(screen.getByText('Run preview')).toBeTruthy()
   vi.unstubAllGlobals()
 })

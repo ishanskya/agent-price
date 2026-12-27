@@ -1,15 +1,18 @@
 import sqlite3
+from functools import partial
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 
 from deals.network import resolve
-from deals.store import Conflict, RateLimited
+from deals.store import BATCH, Conflict, RateLimited
 from pricing_api.dependencies import (
     MessengerDep,
+    PlannerDep,
     ScannerDep,
     SettingsDep,
     StoreDep,
     delivery_enabled,
+    get_messenger,
     scan_enabled,
 )
 from pricing_api.routers.admin import authenticate
@@ -18,10 +21,14 @@ from pricing_api.schemas.deals import (
     FeedInput,
     FeedResponse,
     Inbox,
+    Launch,
+    PlanRequest,
+    PlanResponse,
     ScanRequest,
     ScanResponse,
     Selection,
 )
+from pricing_api.services import planner as runs
 from pricing_core.deal_flow import notify, scan
 
 router = APIRouter()
@@ -112,6 +119,47 @@ def send(body: Selection, store: StoreDep, agent: MessengerDep):
     except Exception as exc:
         raise HTTPException(502, "Pushover acceptance unconfirmed. No automatic resend.") from exc
     return {"accepted": True}
+
+
+@protected.post("/planner/run")
+def run_plan(
+    body: PlanRequest, planner: PlannerDep, settings: SettingsDep, store: StoreDep
+) -> PlanResponse:
+    offset = (body.batch - 1) * BATCH
+    if offset >= len(store.feeds(enabled=True)):
+        raise HTTPException(409, "Refresh enabled feeds and select a valid batch.")
+    send = partial(notify, store, get_messenger(settings)) if body.notify else None
+    lease = runs.acquire(store)
+    try:
+        return PlanResponse.model_validate(planner.plan(send, offset=offset))
+    except Conflict as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except RateLimited as exc:
+        raise HTTPException(429, "Wait 30 seconds between scans.") from exc
+    except TimeoutError as exc:
+        raise HTTPException(504, "Planner timed out. Check Notifications before retrying.") from exc
+    except Exception as exc:
+        raise HTTPException(
+            502, "Planner stopped. Check feeds, GPT, Modal and the published index."
+        ) from exc
+
+    finally:
+        lease.release()
+
+
+@protected.get("/planner/latest")
+def latest_plan(store: StoreDep):
+    return runs.latest(store)
+
+
+@protected.post("/planner/start", status_code=202)
+def start_plan(body: Launch, planner: PlannerDep, settings: SettingsDep, store: StoreDep):
+    sources = [f.category for f in store.feeds(enabled=True) if f.id in body.source_ids]
+    if len(sources) != len(body.source_ids):
+        raise HTTPException(409, "Choose distinct enabled sources.")
+    send = partial(notify, store, get_messenger(settings)) if body.notify else None
+    planner.scanner = partial(planner.scanner, source_ids=body.source_ids)
+    return runs.start(store, partial(planner.plan, send), sources, body.notify)
 
 
 router.include_router(protected)

@@ -33,6 +33,7 @@ class Store:
         self.clock = clock
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         with self.transaction() as db:
+            db.execute("CREATE TABLE IF NOT EXISTS surfaced(link TEXT PRIMARY KEY)")
             first = db.execute("SELECT 1 FROM sqlite_master WHERE name='feeds'").fetchone() is None
             db.execute(
                 "CREATE TABLE IF NOT EXISTS feeds(id INTEGER PRIMARY KEY AUTOINCREMENT,category TEXT,url TEXT UNIQUE,enabled INTEGER DEFAULT 1)"
@@ -139,3 +140,20 @@ class Store:
     def finish(self, offer, state):
         with self.transaction() as db:
             db.execute("UPDATE deliveries SET state=? WHERE link=?", (state, identity(offer.url)))
+
+    def unseen(self, items):
+        with self.transaction() as db:
+            return [
+                o
+                for o in items
+                if not db.execute(
+                    "SELECT 1 FROM surfaced WHERE link=?", (identity(o.url),)
+                ).fetchone()
+            ]
+
+    def surface(self, offer):
+        with self.transaction() as db:
+            if not db.execute(
+                "INSERT OR IGNORE INTO surfaced VALUES(?)", (identity(offer.url),)
+            ).rowcount:
+                raise Conflict("Another run already surfaced this offer.")

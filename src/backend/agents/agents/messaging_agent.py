@@ -4,6 +4,7 @@ import re
 from pydantic import BaseModel, ConfigDict, Field
 
 from agents.base_agent import Agent
+from agents.progress import report
 from deals.rss import Offer
 from llm import LLMClient
 from notifications.pushover import Pushover
@@ -22,6 +23,7 @@ class MessagingAgent(Agent):
         self.destination = destination
 
     def notify(self, offer: Offer) -> None:
+        report("Messaging", "Composing notification with GPT")
         self.log("Preparing selected product notification")
         result = self.client.structured(
             [
@@ -42,4 +44,5 @@ class MessagingAgent(Agent):
         summary = " ".join(result.summary.split())
         if not summary or re.search(r"[$@]|://|\b(?:USD|www\.)|\w\.\w{2,}", summary, re.IGNORECASE):
             raise ValueError("Unexpected notification content")
+        report("Messaging", "Waiting for Pushover acceptance")
         self.destination.send(f"Advertised at ${offer.cents / 100:,.2f} · {summary}", offer.url)

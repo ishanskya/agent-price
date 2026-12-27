@@ -1,3 +1,4 @@
+import { Planner } from './Planner'
 import { FeedManager } from './FeedManager'
 import { NotificationPanel } from './NotificationPanel'
 import { Visualization } from './Visualization'
@@ -195,7 +196,7 @@ export const AdminPage = ({ logout }: { logout: () => void }) => {
         aria-label="Admin tools"
         className="flex flex-wrap gap-2 mt-6 mb-5 border-b border-black/10"
       >
-        {['Index', 'RSS feeds', 'Notifications'].map((name) => (
+        {['Index', 'RSS feeds', 'Notifications', 'Planner'].map((name) => (
           <button
             key={name}
             aria-pressed={section === name}
@@ -206,7 +207,9 @@ export const AdminPage = ({ logout }: { logout: () => void }) => {
           </button>
         ))}
       </nav>
-      {section === 'RSS feeds' ? (
+      {section === 'Planner' ? (
+        <Planner />
+      ) : section === 'RSS feeds' ? (
         <FeedManager />
       ) : section === 'Notifications' ? (
         <NotificationPanel />

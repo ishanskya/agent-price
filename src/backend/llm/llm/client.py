@@ -59,6 +59,25 @@ class LLMClient:
         options = dict(self._options)
         if response_format:
             options["response_format"] = response_format
+        content = self._message(messages, options)["content"]
+        if not isinstance(content, str) or not content.strip():
+            raise ValueError("Empty completion")
+        return content.strip()
+
+    def tools(self, messages, tools):
+        if not tools:
+            return self._message(messages, self._options)
+        return self._message(
+            messages,
+            {
+                **self._options,
+                "tools": tools,
+                "tool_choice": "required",
+                "parallel_tool_calls": tools[0]["function"]["name"] == "estimate_true_value",
+            },
+        )
+
+    def _message(self, messages, options):
         response = self._complete(messages=messages, timeout=60, num_retries=0, **options)
         usage = response.get("usage") or {}
         metadata = getattr(response, "_hidden_params", {}) or {}
@@ -68,7 +87,4 @@ class LLMClient:
             metadata.get("response_cost"),
         )
         logging.getLogger(__name__).info("LLM completion received")
-        content = response["choices"][0]["message"]["content"]
-        if not isinstance(content, str) or not content.strip():
-            raise ValueError("Empty completion")
-        return content.strip()
+        return response["choices"][0]["message"]

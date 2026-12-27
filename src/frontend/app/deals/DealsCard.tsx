@@ -118,7 +118,11 @@ export const DealsCard = () => {
                 Prices can change at the source.
               </p>
               {!data.deals.length && (
-                <p className="mt-3">No qualifying offers in this batch.</p>
+                <p className="mt-3">
+                  {data.failed_feeds === data.feeds_checked
+                    ? 'All feeds failed. Retry later or continue if another batch is available.'
+                    : 'No qualifying offers in this batch.'}
+                </p>
               )}
               <div className="mt-4 grid md:grid-cols-2 gap-4">
                 {data.deals.map((deal) => (

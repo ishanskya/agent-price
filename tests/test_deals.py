@@ -213,7 +213,31 @@ def test_admin_flow(tmp_path, monkeypatch):
     scan_url = "/api/deals/scan"
     headers = {"x-capstone-admin": "1"}
     scan_headers = {"x-capstone-scan": "1"}
+    planner = Mock()
+    planner.plan.return_value = {
+        "deal": None,
+        "count": 0,
+        "estimated": None,
+        "savings": None,
+        "notification": "not sent",
+        "failed": 0,
+        "more": False,
+    }
+    app.dependency_overrides[dependencies.get_planner] = lambda: planner
     with TestClient(app) as api:
+        assert api.get("/api/admin/planner/latest").status_code == 401
+        assert (
+            api.post("/api/admin/planner/start", auth=auth, json={"source_ids": [1]}).status_code
+            == 403
+        )
+        path = "/api/admin/planner/run"
+        assert api.post(path, json={}).status_code == 401
+        assert api.post(path, json={}, auth=auth).status_code == 403
+        planner.plan.assert_not_called()
+        assert api.post(path, json={}, auth=auth, headers=headers).status_code == 200
+        planner.plan.assert_called_once_with(None, offset=0)
+        assert api.post(path, json={"batch": 0}, auth=auth, headers=headers).status_code == 422
+        assert api.post(path, json={"batch": 2}, auth=auth, headers=headers).status_code == 409
         for path in (feeds, inbox):
             assert api.get(path).status_code == 401
         for method, path in [
@@ -257,3 +281,261 @@ def test_admin_flow(tmp_path, monkeypatch):
         assert "Photo" not in api.get("/api/deals/categories").json()["categories"]
         assert api.delete(feeds + "/4", auth=auth, headers=headers).status_code == 204
     dependencies._frontier_client.cache_clear()
+
+
+def test_failed_batch_can_advance(tmp_path, monkeypatch):
+    store = Store(tmp_path / "feeds.sqlite")
+    for n in range(2):
+        store.put("Other", f"https://example.org/rss{n}", True)
+    monkeypatch.setattr("deals.rss.fetch", Mock(side_effect=TimeoutError))
+    agent = Mock()
+    result = scan(store, agent, [], 0)
+    assert result["failed_feeds"] == result["next_offset"] == 4
+    agent.scan.assert_not_called()
+
+
+def test_planner(tmp_path):
+    from dataclasses import replace
+
+    from agents.planning_agent import AutonomousPlanningAgent
+
+    store = Store(tmp_path / "plan.sqlite")
+    other = replace(ITEM, source_id="7-1", url="https://example.org/b")
+    scanner = Mock(
+        return_value={
+            "scan_id": "id",
+            "deals": [ITEM, other],
+            "feeds_checked": 1,
+            "failed_feeds": 0,
+            "next_offset": None,
+        }
+    )
+
+    def call(name, key=None):
+        return {
+            "choices": [
+                {
+                    "message": {
+                        "role": "assistant",
+                        "tool_calls": [
+                            {
+                                "id": token_hex(),
+                                "function": {
+                                    "name": name,
+                                    "arguments": json.dumps({"source_id": key} if key else {}),
+                                },
+                            }
+                        ],
+                    }
+                }
+            ]
+        }
+
+    complete = Mock()
+    ensemble = Mock()
+    planner = AutonomousPlanningAgent(
+        LLMClient("openai/gpt-5.1", complete=complete), scanner, ensemble, store
+    )
+    send = Mock()
+    steps = [
+        call("scan_the_internet_for_bargains"),
+        call("estimate_true_value", "7-0"),
+        call("estimate_true_value", "7-1"),
+    ]
+    ensemble.price.return_value = 50
+    complete.side_effect = steps
+    assert planner.plan(send)["deal"] is None
+    complete.side_effect = steps[:2] + [call("estimate_true_value", "7-0")]
+    with pytest.raises(ValueError):
+        planner.plan(send)
+    send.assert_not_called()
+    ensemble.price.side_effect = [60, 90]
+    complete.side_effect = steps + [call("notify_user_of_deal", "7-1")]
+    result = planner.plan(send)
+    assert result["notification"] == "accepted" and result["savings"] == 4005
+    send.assert_called_once_with("id", "7-1")
+    assert Store(store.path).unseen([ITEM, other]) == [ITEM]
+    complete.side_effect = steps + [call("notify_user_of_deal", "7-1")]
+    ensemble.price.side_effect = [60, 90]
+    with pytest.raises(Conflict):
+        planner.plan(send)
+    send.assert_called_once()
+    complete.side_effect = steps + [call("notify_user_of_deal", "7-0")]
+    ensemble.price.side_effect = [90, 60]
+    send.side_effect = RuntimeError
+    assert planner.plan(send)["notification"] == "unconfirmed"
+    scanner.return_value["deals"] = []
+    complete.side_effect = [call("scan_the_internet_for_bargains")]
+    assert planner.plan()["count"] == 0
+
+
+def test_planner_fifth_feed(tmp_path, monkeypatch):
+    from functools import partial
+
+    from agents.planning_agent import AutonomousPlanningAgent
+
+    store = Store(tmp_path / "batch.sqlite")
+    for i in range(2):
+        store.put("Other", f"https://example.org/{i}", True)
+    loader = Mock(return_value=([], 1))
+    monkeypatch.setattr("pricing_core.deal_flow.collect", loader)
+    client = Mock()
+    client.tools.return_value = {
+        "tool_calls": [
+            {"id": "one", "function": {"name": "scan_the_internet_for_bargains", "arguments": "{}"}}
+        ]
+    }
+    planner = AutonomousPlanningAgent(
+        client, partial(scan, store, Mock(), [], unseen=True), Mock(), store
+    )
+    with pytest.raises(Conflict, match="All selected"):
+        planner.plan(offset=4)
+    assert [feed.id for feed in loader.call_args.args[0]] == [5]
+
+
+@pytest.mark.parametrize("mode", ["preview", "send", "unauthorized", "duplicate"])
+def test_planner_transcript(tmp_path, monkeypatch, mode):
+    from dataclasses import replace
+    from functools import partial
+
+    from agents.ensemble_agent import EnsembleAgent
+    from agents.planning_agent import AutonomousPlanningAgent
+
+    other = replace(ITEM, source_id="7-1", url="https://example.org/b")
+    monkeypatch.setattr("pricing_core.deal_flow.collect", lambda feeds: ([ITEM, other], 0))
+    store = Store(tmp_path / "transcript.sqlite")
+    scanner = ScannerAgent(
+        LLMClient(
+            "gpt-5.1",
+            complete=Mock(
+                return_value=completion(
+                    {"picks": [{"source_id": o.source_id, "cents": o.cents} for o in [ITEM, other]]}
+                )
+            ),
+        ),
+        Mock(),
+    )
+    specialist = Mock(side_effect=[70, 100])
+    from agents.frontier_agent import FrontierAgent
+    from retrieval.search import Comparable
+
+    retrieve = Mock(return_value=[Comparable(f"Lens {i}", 50, "Photo") for i in range(5)])
+    frontier = FrontierAgent(
+        LLMClient("gpt-5.1", complete=Mock(return_value=completion(50))), retrieve
+    )
+    ensemble = EnsembleAgent(specialist, frontier)
+    destination = Mock()
+    messenger = MessagingAgent(
+        LLMClient("gpt-5.1", complete=Mock(return_value=completion({"summary": "Camera lens"}))),
+        destination,
+    )
+
+    def request(uid, name, key=None):
+        return {
+            "id": uid,
+            "type": "function",
+            "function": {"name": name, "arguments": json.dumps({"source_id": key} if key else {})},
+        }
+
+    selection = "preview_deal" if mode == "preview" else "notify_user_of_deal"
+    last = [request("d", selection, "7-1")]
+    if mode == "duplicate":
+        last.append(request("e", selection, "7-1"))
+    turns = iter(
+        [
+            [request("a", "scan_the_internet_for_bargains")],
+            [
+                request("b", "estimate_true_value", "7-0"),
+                request("c", "estimate_true_value", "7-1"),
+            ],
+            last,
+            [],
+        ]
+    )
+
+    def respond(**kwargs):
+        calls = next(turns)
+        message = (
+            {"role": "assistant", "tool_calls": calls}
+            if calls
+            else {"role": "assistant", "content": "OK"}
+        )
+        return {"choices": [{"message": message}]}
+
+    complete = Mock(side_effect=respond)
+    planner = AutonomousPlanningAgent(
+        LLMClient("openai/gpt-5.1", complete=complete),
+        partial(scan, store, scanner, [], unseen=True),
+        ensemble,
+        store,
+    )
+    send = partial(notify, store, messenger) if mode in ("send", "duplicate") else None
+    if mode in ("unauthorized", "duplicate"):
+        with pytest.raises(ValueError):
+            planner.plan(send)
+        destination.send.assert_not_called()
+        assert store.unseen([other]) == [other]
+        return
+    from agents.progress import observer
+
+    events = []
+    token = observer.set(lambda agent, detail, state: events.append((agent, state)))
+    try:
+        result = planner.plan(send)
+    finally:
+        observer.reset(token)
+    completed = [a for a, state in events if state == "completed" and a != "Planning"]
+    assert completed == ["Scanner"] + ["Frontier", "Specialist", "Ensemble"] * 2 + (
+        ["Messaging"] if send else []
+    )
+    assert ("Messaging", "completed" if send else "skipped") in events
+    assert result["estimated"] == 9000 and result["deal"] == other
+    assert specialist.call_count == retrieve.call_count == 2
+    assert destination.send.call_count == int(mode == "send")
+    assert complete.call_count == 4
+    history = complete.call_args.kwargs["messages"]
+    assert [m["role"] for m in history[2:]] == [
+        "assistant",
+        "tool",
+        "assistant",
+        "tool",
+        "tool",
+        "assistant",
+        "tool",
+    ]
+    assert [m["tool_call_id"] for m in history if m["role"] == "tool"] == list("abcd")
+    assert json.loads(history[-1]["content"])["notification"] == result["notification"]
+    assert "tools" not in complete.call_args.kwargs
+
+
+def test_live_progress(tmp_path):
+    from threading import Event
+    from time import sleep
+
+    from fastapi import HTTPException
+
+    from agents.progress import report
+    from pricing_api.services.planner import latest, start
+
+    store = Store(tmp_path / "live.sqlite")
+    release = Event()
+    entered = Event()
+
+    def action():
+        report("Scanner", "Checking sources")
+        entered.set()
+        release.wait(3)
+        raise RuntimeError("private provider payload")
+
+    start(store, action, ["Photo"], False)
+    assert entered.wait(2)
+    assert latest(store)["events"][-1]["agent"] == "Scanner"
+    with pytest.raises(HTTPException):
+        start(store, action, ["Photo"], False)
+    release.set()
+    for _ in range(100):
+        if latest(store)["state"] == "failed":
+            break
+        sleep(0.01)
+    assert latest(store)["state"] == "failed"
+    assert "private provider" not in str(latest(store))

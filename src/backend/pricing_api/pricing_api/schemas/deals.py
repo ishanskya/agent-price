@@ -58,3 +58,25 @@ class Recent(BaseModel):
 class Inbox(BaseModel):
     available: bool
     items: list[Recent]
+
+
+class PlanRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    notify: bool = False
+    batch: int = Field(default=1, ge=1)
+
+
+class PlanResponse(BaseModel):
+    deal: Deal | None
+    estimated: int | None
+    savings: int | None
+    count: int
+    failed: int
+    more: bool
+    notification: str
+
+
+class Launch(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    source_ids: list[int] = Field(min_length=1, max_length=4)
+    notify: bool = False

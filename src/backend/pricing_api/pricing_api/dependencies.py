@@ -6,12 +6,14 @@ from typing import Annotated
 from fastapi import Depends, HTTPException
 
 from agents import EnsembleAgent, FrontierAgent, MessagingAgent, ScannerAgent
+from agents.planning_agent import AutonomousPlanningAgent
 from deals.store import Store
 from llm import LLMClient, Preprocessor
 from notifications.pushover import Pushover
 from pricing_api.settings import Settings, get_settings
 from pricing_core import modal_price
 from pricing_core.cleanup import legacy_preprocessor
+from pricing_core.deal_flow import scan
 from retrieval.search import search
 
 SettingsDep = Annotated[Settings, Depends(get_settings)]
@@ -143,3 +145,15 @@ def get_messenger(settings: SettingsDep) -> MessagingAgent:
 
 ScannerDep = Annotated[ScannerAgent, Depends(get_scanner)]
 MessengerDep = Annotated[MessagingAgent, Depends(get_messenger)]
+
+
+def get_planner(settings: SettingsDep, store: StoreDep, scanner: ScannerDep, ensemble: EnsembleDep):
+    return AutonomousPlanningAgent(
+        _frontier_client(settings),
+        partial(scan, store, scanner, [], unseen=True),
+        ensemble,
+        store,
+    )
+
+
+PlannerDep = Annotated[AutonomousPlanningAgent, Depends(get_planner)]

@@ -123,8 +123,6 @@ def collect(feeds):
     with ThreadPoolExecutor(max_workers=4) as pool:
         batches = list(pool.map(load, feeds))
     failed = batches.count(None)
-    if failed == len(feeds):
-        raise RuntimeError("No readable feeds")
     unique = {}
     for batch in batches:
         for item in batch or []:

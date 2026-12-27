@@ -5,6 +5,7 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass
 
 from agents.base_agent import Agent
+from agents.progress import report
 from llm import LLMClient
 from retrieval.search import Comparable, search
 
@@ -56,13 +57,16 @@ class FrontierAgent(Agent):
         ]
 
     def quote(self, description: str) -> FrontierQuote:
+        report("Frontier", "Finding five Chroma comparables")
         items = self.retrieve(description)
         if len(items) != 5 or any(
             not x.description.strip() or x.price <= 0 or not math.isfinite(x.price) for x in items
         ):
             raise ValueError("Five valid comparables required")
         self.log("Estimating from five comparable products")
+        report("Frontier", "Five comparables retrieved · requesting GPT estimate")
         amount = parse_usd(self.client.chat(self.messages_for(description, items)))
+        report("Frontier", f"GPT estimate ${amount:,.2f} · 20%", "completed")
         return FrontierQuote(amount, items)
 
     def price(self, description: str) -> float:

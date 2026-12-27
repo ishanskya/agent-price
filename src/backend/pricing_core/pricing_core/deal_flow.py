@@ -6,14 +6,28 @@ from deals.rss import collect
 from deals.store import BATCH, Conflict, Store
 
 
-def scan(store: Store, agent: ScannerAgent, categories: list[str], offset: int):
+def scan(
+    store: Store,
+    agent: ScannerAgent,
+    categories: list[str],
+    offset: int,
+    *,
+    unseen=False,
+    source_ids=None,
+):
     feeds = [f for f in store.feeds(enabled=True) if not categories or f.category in categories]
+    if source_ids is not None:
+        feeds = [f for f in feeds if f.id in source_ids]
+        if len(feeds) != len(source_ids):
+            raise Conflict("Refresh your selected sources.")
     batch = feeds[offset : offset + BATCH]
     if not batch:
         raise Conflict("No enabled feeds in this batch. Refresh the categories.")
     store.reserve_scan()
     candidates, failed = collect(batch)
-    offers, skipped = agent.scan(candidates)
+    if unseen:
+        candidates = store.unseen(candidates)
+    offers, skipped = agent.scan(candidates) if candidates else ([], 0)
     return {
         "scan_id": store.remember(offers),
         "deals": offers,
