@@ -18,6 +18,8 @@ class Settings(BaseSettings):
     encode_batch: int = Field(default=32, validation_alias="RETRIEVAL_ENCODE_BATCH", gt=0, le=1024)
     mode: Literal["demo", "modal"] = "demo"
     modal_app: str = "pricer-service"
+    pushover_token: SecretStr = SecretStr("")
+    pushover_user: SecretStr = SecretStr("")
     frontier_enabled: bool = False
     frontier_model: str = "openai/gpt-5.1"
     frontier_key: SecretStr = SecretStr("")

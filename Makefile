@@ -60,3 +60,8 @@ install-hooks:
 	mkdir -p "$$(dirname "$$hook")"; \
 	test ! -e "$$hook" && test ! -L "$$hook" || { echo "Existing hook preserved. Chain the guard manually."; exit 1; }; \
 	ln -s "$$PWD/.githooks/pre-commit" "$$hook"
+
+.PHONY: check-deals
+check-deals:
+	$(BIN)/pytest -q tests/test_deals.py
+	npm --prefix $(FRONTEND) test -- tests/deals.test.tsx

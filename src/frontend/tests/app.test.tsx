@@ -55,6 +55,8 @@ it('prices with cleanup, gates the library, polls a job and signs out', async ()
           ? new Request(location.origin + input, options)
           : input
       const path = new URL(request.url).pathname
+      if (path === '/api/deals/categories')
+        return Response.json({ categories: [], available: false })
       if (path === '/api/status')
         return Response.json({ mode: 'modal', cleanup: true })
       if (path === '/api/pricing/options')

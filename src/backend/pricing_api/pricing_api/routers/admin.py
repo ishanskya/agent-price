@@ -38,7 +38,7 @@ def authenticate(
         & verify_password(encoded, credentials.password)
     ):
         raise HTTPException(401, "Invalid credentials", headers={"WWW-Authenticate": "Basic"})
-    if request.method == "POST" and (
+    if request.method in {"POST", "PUT", "DELETE", "PATCH"} and (
         request.headers.get("x-capstone-admin") != "1"
         or request.headers.get("sec-fetch-site", "same-origin") != "same-origin"
         or request.headers.get("origin", str(request.base_url).rstrip("/"))

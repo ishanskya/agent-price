@@ -112,6 +112,7 @@ def test_live_routes_once_and_redaction(monkeypatch):
     monkeypatch.setattr(dependencies, "search", retrieve)
     complete = Mock(return_value={"choices": [{"message": {"content": "50"}}]})
     monkeypatch.setattr("llm.client.completion", complete)
+    dependencies._frontier_client.cache_clear()
     dependencies._frontier.cache_clear()
     specialist = Mock(return_value=100)
     app.dependency_overrides[dependencies.get_price_provider] = lambda: specialist
@@ -144,6 +145,7 @@ def test_live_routes_once_and_redaction(monkeypatch):
             response = api.post("/api/estimate/ensemble", json=body)
             assert response.status_code == status and "private" not in response.text
         specialist.assert_called_once()
+    dependencies._frontier_client.cache_clear()
     dependencies._frontier.cache_clear()
 
 

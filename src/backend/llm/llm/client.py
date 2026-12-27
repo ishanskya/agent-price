@@ -1,9 +1,13 @@
 import logging
 import os
 from collections.abc import Callable
-from typing import Any
+from typing import Any, TypeVar
+
+from pydantic import BaseModel
 
 from llm.usage import UsageTracker
+
+T = TypeVar("T", bound=BaseModel)
 
 
 def completion(**kwargs):
@@ -37,8 +41,25 @@ class LLMClient:
         if reasoning_effort:
             self._options["reasoning_effort"] = reasoning_effort
 
-    def chat(self, messages: list[dict[str, str]]) -> str:
-        response = self._complete(messages=messages, timeout=60, num_retries=0, **self._options)
+    def structured(self, messages: list[dict[str, str]], schema: type[T]) -> T:
+        content = self.chat(
+            messages,
+            response_format={
+                "type": "json_schema",
+                "json_schema": {
+                    "name": schema.__name__,
+                    "strict": True,
+                    "schema": schema.model_json_schema(),
+                },
+            },
+        )
+        return schema.model_validate_json(content, strict=True)
+
+    def chat(self, messages: list[dict[str, str]], *, response_format: dict | None = None) -> str:
+        options = dict(self._options)
+        if response_format:
+            options["response_format"] = response_format
+        response = self._complete(messages=messages, timeout=60, num_retries=0, **options)
         usage = response.get("usage") or {}
         metadata = getattr(response, "_hidden_params", {}) or {}
         self.usage.record(

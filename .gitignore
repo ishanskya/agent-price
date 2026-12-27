@@ -65,3 +65,6 @@ checkpoints/
 
 # Local retrieval data, model cache and Chroma
 /.retrieval/
+
+# Private RSS configuration and short-lived delivery records
+/.deals/

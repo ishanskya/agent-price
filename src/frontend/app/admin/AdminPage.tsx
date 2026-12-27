@@ -1,3 +1,5 @@
+import { FeedManager } from './FeedManager'
+import { NotificationPanel } from './NotificationPanel'
 import { Visualization } from './Visualization'
 import { useState } from 'react'
 import { Database, Download, LogOut, RefreshCw } from 'lucide-react'
@@ -173,6 +175,7 @@ const Library = ({ dataset }: { dataset: Dataset }) => {
   )
 }
 export const AdminPage = ({ logout }: { logout: () => void }) => {
+  const [section, show] = useState('Index')
   const [dataset, select] = useState<Dataset>('lite')
   return (
     <main className="mx-auto max-w-5xl px-5 py-10">
@@ -188,20 +191,43 @@ export const AdminPage = ({ logout }: { logout: () => void }) => {
           Sign out
         </button>
       </div>
-      <div className="my-7 flex items-center gap-3">
-        <span>Dataset</span>
-        {(['lite', 'full'] as const).map((d) => (
+      <nav
+        aria-label="Admin tools"
+        className="flex flex-wrap gap-2 mt-6 mb-5 border-b border-black/10"
+      >
+        {['Index', 'RSS feeds', 'Notifications'].map((name) => (
           <button
-            key={d}
-            aria-pressed={dataset === d}
-            onClick={() => select(d)}
-            className="capitalize bg-white rounded-full px-6 py-2 aria-pressed:bg-[#12372c] aria-pressed:text-white"
+            key={name}
+            aria-pressed={section === name}
+            onClick={() => show(name)}
+            className="py-3 px-2 border-b-2 border-transparent aria-pressed:border-emerald-900 aria-pressed:font-bold"
           >
-            {d}
+            {name}
           </button>
         ))}
-      </div>
-      <Library key={dataset} dataset={dataset} />
+      </nav>
+      {section === 'RSS feeds' ? (
+        <FeedManager />
+      ) : section === 'Notifications' ? (
+        <NotificationPanel />
+      ) : (
+        <>
+          <div className="my-7 flex items-center gap-3">
+            <span>Dataset</span>
+            {(['lite', 'full'] as const).map((d) => (
+              <button
+                key={d}
+                aria-pressed={dataset === d}
+                onClick={() => select(d)}
+                className="capitalize bg-white rounded-full px-6 py-2 aria-pressed:bg-[#12372c] aria-pressed:text-white"
+              >
+                {d}
+              </button>
+            ))}
+          </div>
+          <Library key={dataset} dataset={dataset} />
+        </>
+      )}
     </main>
   )
 }

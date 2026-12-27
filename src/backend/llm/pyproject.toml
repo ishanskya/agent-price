@@ -2,7 +2,7 @@
 name = "llm"
 version = "0.1.0"
 requires-python = ">=3.11"
-dependencies = ["litellm>=1.83,<2"]
+dependencies = ["pydantic>=2", "litellm>=1.83,<2"]
 
 [build-system]
 requires = ["hatchling"]

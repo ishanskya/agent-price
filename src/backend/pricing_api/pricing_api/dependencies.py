@@ -1,12 +1,14 @@
 from collections.abc import Callable
-from functools import lru_cache, partial
+from functools import cache, lru_cache, partial
 from threading import Lock
 from typing import Annotated
 
 from fastapi import Depends, HTTPException
 
-from agents import EnsembleAgent, FrontierAgent
+from agents import EnsembleAgent, FrontierAgent, MessagingAgent, ScannerAgent
+from deals.store import Store
 from llm import LLMClient, Preprocessor
+from notifications.pushover import Pushover
 from pricing_api.settings import Settings, get_settings
 from pricing_core import modal_price
 from pricing_core.cleanup import legacy_preprocessor
@@ -64,13 +66,19 @@ def frontier_enabled(settings: Settings) -> bool:
 
 
 @lru_cache(maxsize=1)
-def _frontier(settings: Settings) -> FrontierAgent:
-    client = LLMClient(
+def _frontier_client(settings: Settings) -> LLMClient:
+    return LLMClient(
         settings.frontier_model,
         api_key=settings.frontier_key.get_secret_value(),
         reasoning_effort=settings.frontier_reasoning_effort,
     )
-    return FrontierAgent(client, partial(search, dataset=settings.frontier_dataset))
+
+
+@lru_cache(maxsize=1)
+def _frontier(settings: Settings) -> FrontierAgent:
+    return FrontierAgent(
+        _frontier_client(settings), partial(search, dataset=settings.frontier_dataset)
+    )
 
 
 def get_frontier(settings: SettingsDep) -> FrontierAgent:
@@ -93,3 +101,45 @@ def get_ensemble(
 
 
 EnsembleDep = Annotated[EnsembleAgent, Depends(get_ensemble)]
+
+
+@cache
+def get_store() -> Store:
+    return Store()
+
+
+StoreDep = Annotated[Store, Depends(get_store)]
+
+
+def scan_enabled(settings: Settings) -> bool:
+    return frontier_enabled(settings) and settings.frontier_model.startswith(
+        ("openai/gpt-", "gpt-")
+    )
+
+
+def delivery_enabled(settings: Settings) -> bool:
+    return scan_enabled(settings) and all(
+        value.get_secret_value().strip()
+        for value in (settings.pushover_token, settings.pushover_user)
+    )
+
+
+def get_scanner(settings: SettingsDep) -> ScannerAgent:
+    if not scan_enabled(settings):
+        raise HTTPException(503, "Enable Frontier with a GPT model and server key.")
+    return ScannerAgent(_frontier_client(settings))
+
+
+def get_messenger(settings: SettingsDep) -> MessagingAgent:
+    if not delivery_enabled(settings):
+        raise HTTPException(503, "Configure Frontier GPT and Pushover first.")
+    return MessagingAgent(
+        _frontier_client(settings),
+        Pushover(
+            settings.pushover_token.get_secret_value(), settings.pushover_user.get_secret_value()
+        ),
+    )
+
+
+ScannerDep = Annotated[ScannerAgent, Depends(get_scanner)]
+MessengerDep = Annotated[MessagingAgent, Depends(get_messenger)]

@@ -71,20 +71,32 @@ const request = fetchBaseQuery({
   baseUrl: location.origin + '/api/',
   credentials: 'omit',
   prepareHeaders: (headers, { endpoint }) => {
-    if (['library', 'download', 'rebuild', 'projection'].includes(endpoint)) {
+    if (
+      [
+        'library',
+        'download',
+        'rebuild',
+        'projection',
+        'feeds',
+        'writeFeed',
+        'removeFeed',
+        'inbox',
+        'notify',
+      ].includes(endpoint)
+    ) {
       headers.set('Authorization', authorization)
       headers.set('X-Capstone-Admin', '1')
     }
     return headers
   },
 })
-const api = createApi({
+export const api = createApi({
   // Drop fetch metadata so Redux actions never contain authorization headers.
   baseQuery: async (args, context, options) => {
     const result = await request(args, context, options)
     return result.error ? { error: result.error } : { data: result.data }
   },
-  tagTypes: ['Library'],
+  tagTypes: ['Library', 'Feeds', 'Inbox'],
   endpoints: (build) => ({
     status: build.query<Status, void>({ query: () => 'status' }),
     pricingOptions: build.query<PricingOptions, void>({

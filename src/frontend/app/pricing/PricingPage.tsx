@@ -1,3 +1,4 @@
+import { DealsCard } from '../deals/DealsCard'
 import { useState } from 'react'
 import { Camera, Headphones, Mic, Sparkles } from 'lucide-react'
 import { useStatusQuery, usePricingOptionsQuery, type Method } from '../api'
@@ -128,6 +129,7 @@ export const PricingPage = () => {
           />
         ))}
       </div>
+      <DealsCard />
     </main>
   )
 }

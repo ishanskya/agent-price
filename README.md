@@ -167,3 +167,29 @@ FastAPI runs each fit in a worker thread and returns the result in the same requ
 Run `make install-hooks` once per checkout to activate the repo-local pre-commit guard. It leaves existing hooks and custom hook paths untouched. If you maintain your own hook, invoke `make check-secrets` from it and propagate failures. Before committing, review staged paths and run `make check-secrets` or `make check`. These scan the Git index, including forced adds and partially staged content. Private environment filenames, nonempty PRICER_ADMIN_PASSWORD or PRICER_ADMIN_PASSWORD_HASH assignments and recognizable Argon2 hashes are blocked. Only empty credential placeholders belong in the root `.env.example`.
 
 The local hook can be bypassed or removed and is not installed automatically in other clones. It cannot recognize every arbitrary password string, renamed secret or encoded value, erase Git objects created by staging, or clean history. Never paste credentials into source or stage private files. Rotate any credentials exposed outside the private setup flow.
+
+## Day 3 · Manual deal scanning
+
+Run `make setup` after pulling the workspace changes, then `make dev`. The scanner reuses the Frontier GPT settings described above. It requires `PRICER_FRONTIER_ENABLED=true`, a private `PRICER_FRONTIER_KEY` and a GPT model such as `openai/gpt-5.1`. Both Day 3 agents use the same injectable LiteLLM client, structured JSON validation, 60-second timeout and zero automatic retries. Neither uses Modal or Chroma. Keep the public scan endpoint on loopback because each scan can cost money.
+
+1. On **Pricing**, choose one or more categories or leave **All categories** selected. Click **Scan deals**. The app reads up to four enabled feeds per request, then offers the next batch if needed. A scan can return zero to five offers. The page shows advertised USD amounts and links from the feed. Check the offer at the source before relying on its price.
+2. In **Admin → RSS feeds**, add, edit, disable or remove public HTTPS RSS or Atom URLs. Multiple feeds may share a category. DealNews Electronics, Computers and Smart Home are editable first-run defaults. There is no fixed configured-feed count. Use public feeds only. Never enter authenticated links or credentials in a URL, including a path or query string.
+3. To enable sending, run `make admin-setup` if admin access is not configured. Set `PRICER_PUSHOVER_TOKEN` (Pushover application token) and `PRICER_PUSHOVER_USER` (the owner's personal user key) in the ignored root `.env` and restart the API. Leave either blank to disable sending. Never put these values in the frontend or the example file.
+4. In **Admin → Notifications**, select one offer from the last 30 minutes and click **Send notification**. GPT writes a short summary. The server appends the stored price and attaches the verified source link. Pushover routes to devices associated with the configured user key. Acceptance by Pushover does not confirm delivery to a device. No notification runs on scan, login, selection, reload or a schedule.
+
+### Request flow and limits
+
+| Endpoint | Purpose |
+| --- | --- |
+| GET /api/deals/categories | Public enabled category names and scanner availability |
+| POST /api/deals/scan | Public manual scan with `X-Capstone-Scan: 1` and JSON such as `{"categories":["Computers"],"offset":0}`. Empty categories mean all. Use the returned next_offset for the next batch. |
+| GET or POST /api/admin/feeds | List or add a feed with category, url and enabled fields |
+| PUT or DELETE /api/admin/feeds/{feed_id} | Replace the feed settings or remove the feed |
+| GET /api/admin/deals | Recent server-stored scan selections, attempt state and delivery availability |
+| POST /api/admin/deals/notify | Accepts only scan_id and source_id from the admin list. The server chooses the destination, message and URL. |
+
+Admin endpoints use the existing Basic login and require the same origin and `X-Capstone-Admin: 1` on writes. The local SQLite database at `.deals/deals.sqlite3` persists feeds, rate limits, scan selections and delivery claims across restarts. Expired selections are pruned on use. A scan may start once per 30 seconds and a notification once per 10 seconds across the app. A transactional claim blocks repeat attempts for the same normalized offer URL for 24 hours, including ambiguous provider failures or interrupted sends. Check Pushover before taking further action.
+
+The fetcher restricts requests to public HTTPS on port 443. It checks resolved addresses, pins the connection to a validated IP with hostname verification, and checks each redirect (at most three). It reads at most 512,000 uncompressed bytes per feed, inspects 30 entries and retains at most six clear price candidates per feed. It strips HTML, deduplicates common tracking variants within each batch and skips ambiguous prices. GPT only selects source IDs and matching cents. Selected original links must pass a public HTTPS HEAD check. Some servers reject HEAD or return unsupported formats, so valid offers can be omitted. Partial failures are reported. Link checks do not independently verify inventory or checkout prices.
+
+Run `make check-deals` for the focused offline tests or `make check` for all checks. Tests use temporary SQLite databases and mock feed, GPT and Pushover boundaries.
