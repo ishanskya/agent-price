@@ -1,6 +1,6 @@
-# CapStone · Product pricing and deal discovery
+# AgentPrice · Product pricing and deal discovery
 
-CapStone estimates what a product is worth and compares that estimate with advertised deals. Enter a description to compare pricing models, or run the Planner to scan RSS feeds, evaluate offers and follow each agent’s work in a live timeline.
+AgentPrice estimates what a product is worth and compares that estimate with advertised deals. Enter a description to compare pricing models, or run the Planner to scan RSS feeds, evaluate offers and follow each agent’s work in a live timeline.
 
 **[Quick start](#quick-start) · [Architecture](#architecture) · [Make commands](#make-commands) · [Setup and troubleshooting](docs/guide.md)**
 
@@ -28,7 +28,7 @@ make setup
 make dev
 ```
 
-1. Open [CapStone](http://localhost:5173) and choose the microphone example or type a product description.
+1. Open [AgentPrice](http://localhost:5173) and choose the microphone example or type a product description.
 2. Select **Specialist**. With a fresh configuration, every valid input returns **$129**. This fixed response lets you verify the React → FastAPI flow without credentials, model downloads or paid inference.
 3. Open [FastAPI’s interactive API docs](http://127.0.0.1:8000/docs) to inspect the endpoints. Stop both servers with Ctrl+C.
 

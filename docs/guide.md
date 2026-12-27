@@ -1,4 +1,4 @@
-# CapStone setup and operations
+# AgentPrice setup and operations
 
 [Project overview and quick start](../README.md) · [Make commands](../README.md#make-commands)
 
